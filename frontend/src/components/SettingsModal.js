@@ -1,6 +1,3 @@
-
-
-
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +15,7 @@ import {
   deleteResume,
   updateResumeDetails,
 } from "../lib/api";
+import DigestSettings from "./DigestSettings";
 
 function CloseIcon() {
   return (
@@ -87,7 +85,7 @@ export default function SettingsModal({
   getToken,
 }) {
   const [customHex, setCustomHex] = useState(accentColor);
-  // Top-level tabs are kept to 2 (Appearance / Job Search) so they all fit
+  // Top-level tabs are kept to 3 (Appearance / Job Search / Daily Email) so they all fit
   // on a narrow mobile screen — Accent color + Chat background live
   // together under "Appearance", split by a small sub-tab toggle instead
   // of their own top-level tab.
@@ -373,6 +371,7 @@ export default function SettingsModal({
           {[
             { id: "appearance", label: "Appearance" },
             { id: "jobs", label: "Job Search" },
+            { id: "digest", label: "Daily Email" },
           ].map((t) => (
             <button
               key={t.id}
@@ -1043,6 +1042,8 @@ export default function SettingsModal({
               )}
             </div>
           )}
+
+          {tab === "digest" && <DigestSettings getToken={getToken} />}
         </div>
 
         <div className="flex justify-end border-t border-[var(--border-soft)] px-5 py-3.5">

@@ -74,7 +74,6 @@ app = FastAPI(lifespan=lifespan)
 FRONTEND_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-    "https://leaderlab.in",
     "https://agenza-jobs.vercel.app",
     "https://agenza-job.vercel.app"
 ]

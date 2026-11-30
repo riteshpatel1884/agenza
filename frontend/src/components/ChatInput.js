@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getResume, uploadResume, deleteResume } from "../lib/api";
+import { uploadChatAttachment } from "../lib/api";
 
 function ArrowUpIcon() {
   return (
@@ -36,42 +36,26 @@ function CloseIcon() {
   );
 }
 
+const MAX_FILES = 3;
+const ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.log";
+
 /**
- * `getToken` is optional — pass the Clerk `getToken` function (same one
- * used everywhere else, e.g. SettingsModal) so this can upload/check a
- * resume on its own. If it's omitted the paperclip button is simply
- * hidden, so this component still works standalone.
+ * `getToken` is optional - pass the Clerk `getToken` function so files can be
+ * attached. If it's omitted the paperclip button is simply hidden.
+ *
+ * Attaching a file uploads it to /chat/attachments, which extracts its text.
+ * That text is kept here until the message is sent, then passed to
+ * onSend(text, attachments) so the model actually receives it. (Your saved
+ * resume for job matching is managed separately in Settings > Job Search.)
  */
 export default function ChatInput({ onSend, disabled, getToken }) {
   const [value, setValue] = useState("");
   const textareaRef = useRef(null);
-  const resumeFileInputRef = useRef(null);
+  const fileInputRef = useRef(null);
 
-  // --- Resume attachment state -------------------------------------------
-  // Mirrors the same /resume endpoints Settings > Job Search > Resume uses
-  // (see lib/api.js) — uploading here or there updates the same saved
-  // resume, since it's just attached to the signed-in user's account and
-  // read automatically by the job-search tool on every chat turn.
-  const [resume, setResume] = useState(null); // { configured, filename } | null while unknown
-  const [resumeUploading, setResumeUploading] = useState(false);
-  const [resumeError, setResumeError] = useState("");
-
-  useEffect(() => {
-    if (!getToken) return;
-    let cancelled = false;
-    getToken()
-      .then((token) => getResume(token))
-      .then((data) => {
-        if (!cancelled) setResume(data);
-      })
-      .catch(() => {
-        // Silent — the paperclip button still works for a fresh upload
-        // even if we couldn't tell whether one already exists.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [getToken]);
+  const [attachments, setAttachments] = useState([]); // [{ id, filename, text, truncated }]
+  const [uploading, setUploading] = useState(false);
+  const [attachError, setAttachError] = useState("");
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -80,12 +64,19 @@ export default function ChatInput({ onSend, disabled, getToken }) {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [value]);
 
+  const hasContent = value.trim().length > 0 || attachments.length > 0;
+  const canSend = hasContent && !disabled && !uploading;
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    const trimmed = value.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed);
+    if (!canSend) return;
+    onSend(
+      value.trim(),
+      attachments.map(({ filename, text, truncated }) => ({ filename, text, truncated }))
+    );
     setValue("");
+    setAttachments([]);
+    setAttachError("");
   };
 
   const handleKeyDown = (e) => {
@@ -95,71 +86,85 @@ export default function ChatInput({ onSend, disabled, getToken }) {
     }
   };
 
-  async function handleResumeFileChange(e) {
-    const file = e.target.files?.[0];
+  async function handleFileChange(e) {
+    const files = Array.from(e.target.files || []);
     e.target.value = ""; // allow re-selecting the same file again later
-    if (!file || !getToken) return;
+    if (files.length === 0 || !getToken) return;
 
-    setResumeUploading(true);
-    setResumeError("");
+    const room = MAX_FILES - attachments.length;
+    if (room <= 0) {
+      setAttachError(`You can attach up to ${MAX_FILES} files per message.`);
+      return;
+    }
+
+    setUploading(true);
+    setAttachError("");
     try {
       const token = await getToken();
-      const data = await uploadResume(token, file);
-      setResume(data);
-    } catch (err) {
-      setResumeError(err.message || "Could not read that resume.");
+      const added = [];
+      for (const file of files.slice(0, room)) {
+        try {
+          const data = await uploadChatAttachment(token, file);
+          added.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            filename: data.filename || file.name,
+            text: data.text,
+            truncated: !!data.truncated,
+          });
+        } catch (err) {
+          setAttachError(`${file.name}: ${err.message || "could not be read."}`);
+        }
+      }
+      if (added.length) setAttachments((prev) => [...prev, ...added]);
+      if (files.length > room) setAttachError(`Only ${MAX_FILES} files fit in one message.`);
     } finally {
-      setResumeUploading(false);
+      setUploading(false);
     }
   }
 
-  async function handleRemoveResume() {
-    if (!getToken) return;
-    setResumeUploading(true);
-    setResumeError("");
-    try {
-      const token = await getToken();
-      await deleteResume(token);
-      setResume({ configured: false });
-    } catch {
-      setResumeError("Could not remove your resume.");
-    } finally {
-      setResumeUploading(false);
-    }
+  function removeAttachment(id) {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setAttachError("");
   }
-
-  const canSend = value.trim().length > 0 && !disabled;
-  const resumeAttached = resume?.configured;
 
   return (
     <form onSubmit={handleSubmit} className="mx-auto w-full max-w-2xl px-4 pb-4">
       {getToken && (
         <input
-          ref={resumeFileInputRef}
+          ref={fileInputRef}
           type="file"
-          accept=".pdf,.docx,.txt,.md"
-          onChange={handleResumeFileChange}
+          accept={ACCEPT}
+          multiple
+          onChange={handleFileChange}
           className="hidden"
         />
       )}
 
-      {getToken && resumeAttached && (
-        <div className="mb-2 flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] py-1 pl-2.5 pr-1.5 text-[12px] text-[var(--text-muted)] w-fit">
-          <FileTextIcon />
-          <span className="max-w-[160px] truncate">{resume.filename || "Resume"}</span>
-          <button
-            type="button"
-            onClick={handleRemoveResume}
-            disabled={resumeUploading}
-            title="Remove resume"
-            className="flex h-4 w-4 items-center justify-center rounded-full text-[var(--text-faint)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-          >
-            <CloseIcon />
-          </button>
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {attachments.map((a) => (
+            <div
+              key={a.id}
+              className="flex w-fit items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-elevated)] py-1 pl-2.5 pr-1.5 text-[12px] text-[var(--text-muted)]"
+              title={a.truncated ? "Large file - only the first part will be read" : a.filename}
+            >
+              <FileTextIcon />
+              <span className="max-w-[160px] truncate">{a.filename}</span>
+              {a.truncated && <span className="text-[var(--text-faint)]">(partial)</span>}
+              <button
+                type="button"
+                onClick={() => removeAttachment(a.id)}
+                title="Remove attachment"
+                className="flex h-4 w-4 items-center justify-center rounded-full text-[var(--text-faint)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
-      {resumeError && <p className="mb-1.5 text-[12px] text-[var(--danger)]">{resumeError}</p>}
+      {attachError && <p className="mb-1.5 text-[12px] text-[var(--danger)]">{attachError}</p>}
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-3 shadow-[var(--shadow-elevated)] focus-within:border-[var(--accent)]">
         <textarea
@@ -167,7 +172,7 @@ export default function ChatInput({ onSend, disabled, getToken }) {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Message..."
+          placeholder={attachments.length ? "Ask something about the file..." : "Message..."}
           rows={1}
           disabled={disabled}
           className="max-h-40 w-full resize-none bg-transparent text-[15px] leading-6 text-[var(--text-primary)] placeholder-[var(--text-faint)] outline-none"
@@ -177,16 +182,16 @@ export default function ChatInput({ onSend, disabled, getToken }) {
             {getToken && (
               <button
                 type="button"
-                onClick={() => resumeFileInputRef.current?.click()}
-                disabled={resumeUploading}
-                title={resumeAttached ? "Replace resume" : "Attach resume — used to rank job search results"}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || disabled || attachments.length >= MAX_FILES}
+                title="Attach a file (PDF, DOCX, TXT, MD, CSV, JSON)"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <PaperclipIcon />
               </button>
             )}
             <p className="hidden text-[12px] text-[var(--text-muted)] sm:block">
-              {resumeUploading ? "Reading your resume…" : "Enter to send, Shift + Enter for a new line"}
+              {uploading ? "Reading your file…" : "Enter to send, Shift + Enter for a new line"}
             </p>
           </div>
           <button

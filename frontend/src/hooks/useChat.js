@@ -103,15 +103,26 @@ export default function useChat({ getToken, setErrorMsg, usage, refreshUsage, on
     };
   }
 
-  async function send(text) {
+  // `attachments` are files already read by the server (see ChatInput /
+  // uploadChatAttachment): [{ filename, text, truncated }]. Their text goes to
+  // the model with the message; the bubble only shows the file names.
+  async function send(text, attachments = []) {
     if (usage && !usage.allowed) return;
 
     setErrorMsg("");
-    setMessages((prev) => [...prev, { role: "user", content: text }, { role: "assistant", content: "" }]);
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: "user",
+        content: text,
+        attachments: attachments.length ? attachments.map((a) => ({ filename: a.filename })) : undefined,
+      },
+      { role: "assistant", content: "" },
+    ]);
     setIsStreaming(true);
 
     const token = await getToken();
-    await streamChat({ token, message: text, threadId, ...streamHandlers() });
+    await streamChat({ token, message: text, threadId, attachments, ...streamHandlers() });
   }
 
   // Asks the server what (if anything) this thread is waiting on and makes the

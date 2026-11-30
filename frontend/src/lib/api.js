@@ -373,9 +373,39 @@ async function postChat(path, body, token, handlers) {
   }
 }
 
-/** Sends a user message and streams the reply. */
-export async function streamChat({ token, message, threadId, model, ...handlers }) {
-  await postChat("/chat/stream", { message, thread_id: threadId, model }, token, handlers);
+/**
+ * Uploads a file to attach to a chat message. The server extracts its text and
+ * returns { filename, text, chars, truncated } - nothing is saved. Pass the
+ * result back in streamChat's `attachments` so the model can read the file.
+ */
+export async function uploadChatAttachment(token, file) {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(`${API_BASE}/chat/attachments`, {
+    method: "POST",
+    // No Content-Type - the browser sets the multipart boundary itself.
+    headers: authHeaders(token),
+    body: formData,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "Could not read that file.");
+  }
+  return res.json();
+}
+
+/**
+ * Sends a user message and streams the reply.
+ * attachments: [{ filename, text, truncated }] from uploadChatAttachment.
+ */
+export async function streamChat({ token, message, threadId, model, attachments, ...handlers }) {
+  await postChat(
+    "/chat/stream",
+    { message, thread_id: threadId, model, attachments: attachments?.length ? attachments : undefined },
+    token,
+    handlers
+  );
 }
 
 /**

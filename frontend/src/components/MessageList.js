@@ -25,6 +25,7 @@ export default function MessageList({
           key={i}
           role={m.role}
           content={m.content}
+          attachments={m.attachments}
           jobs={m.jobs}
           jobsCount={m.jobsCount}
           jobsPageSize={m.jobsPageSize}

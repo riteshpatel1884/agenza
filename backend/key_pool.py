@@ -16,10 +16,10 @@ the very next request automatically picks a different key — no user-visible
 interruption, and no need to wait for a human to swap keys in the dashboard.
 
 This is intentionally provider-agnostic: the same class backs LLM fallback
-(agent.py's FallbackChatModel) and the Tavily web-search tool.
+(llm.py's FallbackChatModel) and the Tavily web-search tool.
 """
 
-import itertools
+import os
 import time
 
 # Substrings that show up across providers' rate-limit / quota errors.
@@ -96,3 +96,27 @@ class KeyPool:
         """Put a key on cooldown after it comes back rate-limited."""
         if key in self._available_at:
             self._available_at[key] = time.time() + self._cooldown_seconds
+
+
+def keys_from_env(prefix: str) -> list[str]:
+    """
+    Collect every key configured for a provider: a plain <PREFIX>_API_KEY plus
+    <PREFIX>_API_KEY_1, _2, _3, ... as many as the environment defines.
+    Order is preserved, since it doubles as fallback priority.
+    """
+    keys = []
+
+    single = os.getenv(f"{prefix}_API_KEY")
+    if single and single.strip():
+        keys.append(single.strip())
+
+    index = 1
+    while True:
+        value = os.getenv(f"{prefix}_API_KEY_{index}")
+        if value is None:
+            break
+        if value.strip():
+            keys.append(value.strip())
+        index += 1
+
+    return keys

@@ -1,48 +1,69 @@
-"""Shared test helpers: a scripted stand-in for the chat model, and SSE parsing."""
-
-import json
+"""A scripted stand-in for the real LLM, so tests run offline and instantly."""
 
 from langchain_core.messages import AIMessage
-from langgraph.checkpoint.memory import InMemorySaver
+from langchain_core.tools import tool
 
 
-class ScriptedLLM:
-    """Plays back a fixed list of AI messages, one per .invoke(). Records every
-    prompt it was shown so tests can check what the model could see."""
+class FakeLLM:
+    """responder(kind, role, messages) -> AIMessage, where kind is "plain" or
+    "tools" (the version returned by bind_tools). Every call is recorded."""
 
-    def __init__(self, replies):
-        self.replies = list(replies)
-        self.seen = []
+    def __init__(self, responder):
+        self.responder = responder
+        self.calls = []   # (kind, role, messages)
 
-    def invoke(self, messages, *args, **kwargs):
-        self.seen.append(list(messages))
-        if not self.replies:
-            raise AssertionError("The scripted model was called more times than the test expected.")
-        return self.replies.pop(0)
+    def _role(self, messages):
+        system = messages[0].content
+        for role, marker in (
+            ("planner", "research planner"),
+            ("researcher", "ONE sub-question"),
+            ("writer", "report writer"),
+            ("critic", "strict reviewer"),
+        ):
+            if marker in system:
+                return role
+        return "other"
+
+    def invoke(self, messages):
+        return self._call("plain", messages)
+
+    def bind_tools(self, tools):
+        outer = self
+
+        class Bound:
+            def invoke(self, messages):
+                return outer._call("tools", messages)
+
+        return Bound()
+
+    def _call(self, kind, messages):
+        role = self._role(messages)
+        self.calls.append((kind, role, messages))
+        return self.responder(kind, role, messages)
+
+    def roles(self):
+        return [role for _, role, _ in self.calls]
 
 
-def call(name, args=None, call_id="call_1"):
-    """An AI message that asks for one tool call."""
-    return AIMessage(content="", tool_calls=[{"name": name, "args": args or {}, "id": call_id}])
+def tool_call(name, args, call_id="c1"):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}])
 
 
-def say(text):
-    return AIMessage(content=text)
+def make_fake_tools(log=None):
+    """Same names as the real tools, no network."""
+    log = log if log is not None else []
 
+    @tool
+    def web_search(query: str) -> str:
+        """Fake search."""
+        log.append(("web_search", query))
+        slug = query.replace(" ", "-")
+        return f"Search results for '{query}':\n- Page (https://example.com/{slug}): some snippet"
 
-def make_graph(agent, replies):
-    llm = ScriptedLLM(replies)
-    return agent.build_graph(llm, InMemorySaver()), llm
+    @tool
+    def read_webpage(url: str) -> str:
+        """Fake reader."""
+        log.append(("read_webpage", url))
+        return f"Content of {url}:\nfull text"
 
-
-def parse_sse(text):
-    events = []
-    for frame in text.split("\n\n"):
-        frame = frame.strip()
-        if frame.startswith("data:"):
-            events.append(json.loads(frame[5:].strip()))
-    return events
-
-
-def tokens(events):
-    return "".join(e["token"] for e in events if "token" in e)
+    return [web_search, read_webpage]
